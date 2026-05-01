@@ -40,6 +40,25 @@ extension GoogleCloud {
 }
 
 extension GoogleCloud.Home {
+    public enum OwnershipError: Swift.Error, CustomStringConvertible {
+        case crossProjectCollision(bucket: String, expectedProjectNumber: String, actualProjectNumber: String)
+        case projectNumberLookupFailed(String)
+
+        public var description: String {
+            switch self {
+            case let .crossProjectCollision(bucket, expected, actual):
+                return """
+                    GCS bucket "\(bucket)" already exists in project number \(actual), \
+                    but this stack belongs to project number \(expected). Refusing to write \
+                    state into a bucket we do not own. Either delete the stale bucket, or \
+                    override Project.home with a custom HomeProvider.
+                    """
+            case let .projectNumberLookupFailed(detail):
+                return "Could not resolve project number to verify GCS bucket ownership: \(detail)"
+            }
+        }
+    }
+
     private func bucketName() -> String {
         "swift-cloud-assets-\(projectId)"
     }
@@ -48,41 +67,122 @@ extension GoogleCloud.Home {
         let bucket = bucketName()
         let token = try await GoogleCloud.Auth.shared.accessToken()
 
-        let getURL = "https://storage.googleapis.com/storage/v1/b/\(bucket)"
-        var head = HTTPClientRequest(url: getURL)
-        head.method = .GET
-        head.headers.add(name: "Authorization", value: "Bearer \(token)")
-        let headResp = try await HTTPClient.shared.execute(head, timeout: .seconds(30))
-        let headBuffer = try await headResp.body.collect(upTo: 64 * 1024)
-        if headResp.status == .ok {
+        if let metadata = try await fetchBucketMetadata(bucket: bucket, token: token) {
+            try await verifyOwnership(bucket: bucket, metadata: metadata, token: token)
             return
         }
-        if headResp.status != .notFound {
-            // Surface unexpected errors (e.g., 403)
-            let body = String(data: Data(buffer: headBuffer), encoding: .utf8) ?? ""
-            throw HomeError.requestFailed(status: headResp.status.code, body: body)
-        }
 
-        let createURL = "https://storage.googleapis.com/storage/v1/b?project=\(projectId)"
+        try await createBucket(bucket: bucket, token: token)
+    }
+
+    /// Returns the bucket metadata if the bucket exists and we have read access.
+    /// Returns `nil` on 404. Throws on other errors.
+    private func fetchBucketMetadata(bucket: String, token: String) async throws -> [String: Any]? {
+        let url = "https://storage.googleapis.com/storage/v1/b/\(bucket)"
+        var request = HTTPClientRequest(url: url)
+        request.method = .GET
+        request.headers.add(name: "Authorization", value: "Bearer \(token)")
+        let response = try await HTTPClient.shared.execute(request, timeout: .seconds(30))
+        let buffer = try await response.body.collect(upTo: 64 * 1024)
+        switch response.status {
+        case .ok:
+            let data = Data(buffer: buffer)
+            return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        case .notFound:
+            return nil
+        default:
+            let body = String(data: Data(buffer: buffer), encoding: .utf8) ?? ""
+            throw HomeError.requestFailed(status: response.status.code, body: body)
+        }
+    }
+
+    private func createBucket(bucket: String, token: String) async throws {
+        let url = "https://storage.googleapis.com/storage/v1/b?project=\(projectId)"
         let payload: [String: Any] = [
             "name": bucket,
             "location": region.uppercased(),
             "iamConfiguration": ["uniformBucketLevelAccess": ["enabled": true]],
         ]
         let body = try JSONSerialization.data(withJSONObject: payload)
-        var create = HTTPClientRequest(url: createURL)
-        create.method = .POST
-        create.headers.add(name: "Authorization", value: "Bearer \(token)")
-        create.headers.add(name: "Content-Type", value: "application/json")
-        create.body = .bytes(ByteBuffer(data: body))
-        let createResp = try await HTTPClient.shared.execute(create, timeout: .seconds(30))
-        let createBuffer = try await createResp.body.collect(upTo: 64 * 1024)
-        // 409 is "already owned" — treat as success
-        if createResp.status == .ok || createResp.status == .conflict {
+        var request = HTTPClientRequest(url: url)
+        request.method = .POST
+        request.headers.add(name: "Authorization", value: "Bearer \(token)")
+        request.headers.add(name: "Content-Type", value: "application/json")
+        request.body = .bytes(ByteBuffer(data: body))
+        let response = try await HTTPClient.shared.execute(request, timeout: .seconds(30))
+        let buffer = try await response.body.collect(upTo: 64 * 1024)
+        if response.status == .ok {
             return
         }
-        let bodyString = String(data: Data(buffer: createBuffer), encoding: .utf8) ?? ""
-        throw HomeError.requestFailed(status: createResp.status.code, body: bodyString)
+        if response.status == .conflict {
+            // Bucket got created between our GET and POST, or exists in a foreign project.
+            // Re-resolve and verify ownership.
+            guard let metadata = try await fetchBucketMetadata(bucket: bucket, token: token) else {
+                let body = String(data: Data(buffer: buffer), encoding: .utf8) ?? ""
+                throw HomeError.requestFailed(status: response.status.code, body: body)
+            }
+            try await verifyOwnership(bucket: bucket, metadata: metadata, token: token)
+            return
+        }
+        let bodyString = String(data: Data(buffer: buffer), encoding: .utf8) ?? ""
+        throw HomeError.requestFailed(status: response.status.code, body: bodyString)
+    }
+
+    private func verifyOwnership(
+        bucket: String,
+        metadata: [String: Any],
+        token: String
+    ) async throws {
+        // GCS bucket metadata returns `projectNumber` as a string (numeric id).
+        guard let bucketProjectNumber = metadata["projectNumber"] as? String ?? (metadata["projectNumber"] as? Int).map(String.init) else {
+            // Couldn't read projectNumber — likely insufficient IAM. Surface as a generic
+            // requestFailed rather than silently trusting the bucket.
+            throw HomeError.requestFailed(
+                status: 200,
+                body: "GCS bucket \(bucket) metadata missing projectNumber"
+            )
+        }
+        let expectedProjectNumber = try await resolveProjectNumber(token: token)
+        guard bucketProjectNumber == expectedProjectNumber else {
+            throw OwnershipError.crossProjectCollision(
+                bucket: bucket,
+                expectedProjectNumber: expectedProjectNumber,
+                actualProjectNumber: bucketProjectNumber
+            )
+        }
+    }
+
+    private actor ProjectNumberCache {
+        private(set) var value: String?
+        func setValue(_ value: String) { self.value = value }
+    }
+    private static let projectNumberCache = ProjectNumberCache()
+
+    private func resolveProjectNumber(token: String) async throws -> String {
+        if let cached = await Self.projectNumberCache.value {
+            return cached
+        }
+        let url = "https://cloudresourcemanager.googleapis.com/v1/projects/\(projectId)"
+        var request = HTTPClientRequest(url: url)
+        request.method = .GET
+        request.headers.add(name: "Authorization", value: "Bearer \(token)")
+        let response = try await HTTPClient.shared.execute(request, timeout: .seconds(30))
+        let buffer = try await response.body.collect(upTo: 64 * 1024)
+        guard response.status == .ok else {
+            let body = String(data: Data(buffer: buffer), encoding: .utf8) ?? ""
+            throw OwnershipError.projectNumberLookupFailed("HTTP \(response.status.code): \(body)")
+        }
+        let data = Data(buffer: buffer)
+        guard
+            let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let projectNumber = json["projectNumber"] as? String
+        else {
+            throw OwnershipError.projectNumberLookupFailed(
+                "projectNumber missing in projects.get response"
+            )
+        }
+        await Self.projectNumberCache.setValue(projectNumber)
+        return projectNumber
     }
 
     private func uploadObject(bucket: String, key: String, data: Data, contentType: String) async throws {

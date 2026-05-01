@@ -181,17 +181,13 @@ extension Pulumi.Client {
         for (key, value) in provider.configuration {
             let configKey = "\(provider.name):\(key)"
             if let value, !value.isEmpty {
-                let secret =
-                    configKey.lowercased().contains("secret")
-                    || configKey.lowercased().contains("password")
-                    || configKey.lowercased().contains("token")
                 try await invoke(
                     command: "config",
                     arguments: [
                         "set",
                         configKey,
                         value,
-                        secret ? "--secret" : "--plaintext"
+                        Self.shouldEncryptConfigKey(configKey) ? "--secret" : "--plaintext"
                     ]
                 )
             } else {
@@ -208,7 +204,7 @@ extension Pulumi.Client {
                         "--path",
                         configKey,
                         value,
-                        "--plaintext"
+                        Self.shouldEncryptConfigKey(configKey) ? "--secret" : "--plaintext"
                     ]
                 )
             } else {
@@ -218,6 +214,11 @@ extension Pulumi.Client {
                 )
             }
         }
+    }
+
+    static func shouldEncryptConfigKey(_ key: String) -> Bool {
+        let lower = key.lowercased()
+        return lower.contains("secret") || lower.contains("password") || lower.contains("token")
     }
 }
 

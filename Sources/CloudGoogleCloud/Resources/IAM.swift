@@ -94,7 +94,7 @@ extension GoogleCloud.IAM {
                 properties: [
                     "project": repository.output.keyPath("project") as Output<String>,
                     "location": repository.output.keyPath("location") as Output<String>,
-                    "repository": repository.name,
+                    "repository": repository.repositoryId,
                     "role": role,
                     "member": member,
                 ],

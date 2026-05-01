@@ -4,7 +4,6 @@ import Foundation
 extension GoogleCloud {
     public struct CloudRun: GoogleCloudComponent, EnvironmentProvider {
         public let serviceAccount: ServiceAccount
-        public let dockerImage: DockerImage?
         public let service: Resource
         public let invokerBinding: Resource?
         public let environment: Environment
@@ -74,9 +73,6 @@ extension GoogleCloud {
                     options: options,
                     context: context
                 )
-            // dockerImage is only set by the convenience init; designated init has no
-            // single canonical image.
-            self.dockerImage = nil
 
             // Synchronize environment-provider env into the first container's env list.
             // We flatten container[0].env at encode time to include both the static spec
