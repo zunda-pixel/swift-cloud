@@ -50,7 +50,8 @@ public struct Resource: Sendable {
                     : .init(
                         dependsOn: (dependsOn ?? options?.dependsOn)?.map { $0.output },
                         protect: options?.protect,
-                        provider: options?.provider?.output),
+                        provider: options?.provider?.output,
+                        ignoreChanges: options?.ignoreChanges),
                 get: existingId.map { .init(id: $0) }
             )
         ]
@@ -80,15 +81,18 @@ extension Resource {
         public var dependsOn: [any ResourceProvider]?
         public var protect: Bool?
         public var provider: (any ResourceProvider)?
+        public var ignoreChanges: [String]?
 
         public init(
             dependsOn: [any ResourceProvider]? = nil,
             protect: Bool? = nil,
-            provider: (any ResourceProvider)? = nil
+            provider: (any ResourceProvider)? = nil,
+            ignoreChanges: [String]? = nil
         ) {
             self.dependsOn = dependsOn
             self.protect = protect
             self.provider = provider
+            self.ignoreChanges = ignoreChanges
         }
     }
 }
@@ -106,6 +110,10 @@ extension Resource.Options {
         .init(dependsOn: resources)
     }
 
+    public static func ignoreChanges(_ paths: [String]) -> Resource.Options {
+        .init(ignoreChanges: paths)
+    }
+
     public func protect(_ value: Bool? = true) -> Resource.Options {
         var copy = self
         copy.protect = value
@@ -121,6 +129,12 @@ extension Resource.Options {
     public func dependsOn(_ resources: [any ResourceProvider]?) -> Resource.Options {
         var copy = self
         copy.dependsOn = resources
+        return copy
+    }
+
+    public func ignoreChanges(_ paths: [String]) -> Resource.Options {
+        var copy = self
+        copy.ignoreChanges = paths
         return copy
     }
 }

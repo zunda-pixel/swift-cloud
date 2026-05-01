@@ -5,9 +5,16 @@ extension Provider {
         projectId: String,
         region: String = "us-central1",
         credentials: String? = nil,
-        accessToken: String? = nil
+        accessToken: String? = nil,
+        defaultLabels: [String: String]? = nil
     ) -> Self {
-        .init(
+        var path: [String: String?] = [:]
+        if let defaultLabels {
+            for (key, value) in defaultLabels {
+                path["defaultLabels.\(key)"] = value
+            }
+        }
+        return .init(
             plugin: .gcp,
             configuration: [
                 "project": projectId,
@@ -15,6 +22,7 @@ extension Provider {
                 "credentials": credentials,
                 "accessToken": accessToken,
             ],
+            pathConfiguration: path,
             dependencies: [.dockerBuild]
         )
     }
@@ -30,6 +38,7 @@ extension GoogleCloud {
             region: String = "us-central1",
             credentials: String? = nil,
             accessToken: String? = nil,
+            defaultLabels: [String: String]? = nil,
             context: Context = .current
         ) {
             resource = Resource(
@@ -40,6 +49,7 @@ extension GoogleCloud {
                     "region": region,
                     "credentials": credentials,
                     "accessToken": accessToken,
+                    "defaultLabels": defaultLabels,
                 ],
                 options: nil,
                 context: context

@@ -186,9 +186,36 @@ extension Pulumi.Client {
                     || configKey.lowercased().contains("password")
                     || configKey.lowercased().contains("token")
                 try await invoke(
-                    command: "config", arguments: ["set", configKey, value, secret ? "--secret" : "--plaintext"])
+                    command: "config",
+                    arguments: [
+                        "set",
+                        configKey,
+                        value,
+                        secret ? "--secret" : "--plaintext"
+                    ]
+                )
             } else {
                 try await invoke(command: "config", arguments: ["rm", configKey])
+            }
+        }
+        for (key, value) in provider.pathConfiguration {
+            let configKey = "\(provider.name):\(key)"
+            if let value, !value.isEmpty {
+                try await invoke(
+                    command: "config",
+                    arguments: [
+                        "set",
+                        "--path",
+                        configKey,
+                        value,
+                        "--plaintext"
+                    ]
+                )
+            } else {
+                try await invoke(
+                    command: "config",
+                    arguments: ["rm", "--path", configKey]
+                )
             }
         }
     }

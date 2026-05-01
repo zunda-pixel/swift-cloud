@@ -14,7 +14,9 @@ extension GoogleCloud {
 
         public init(
             _ name: String,
+            accountId: String? = nil,
             displayName: String? = nil,
+            description: String? = nil,
             options: Resource.Options? = nil,
             context: Context = .current
         ) {
@@ -26,8 +28,9 @@ extension GoogleCloud {
                 name: name,
                 type: "gcp:serviceaccount:Account",
                 properties: [
-                    "accountId": tokenize(context.stage, name, maxLength: 30),
+                    "accountId": accountId ?? tokenize(context.stage, name, maxLength: 30),
                     "displayName": displayName ?? name,
+                    "description": description,
                 ],
                 options: resolved,
                 context: context,

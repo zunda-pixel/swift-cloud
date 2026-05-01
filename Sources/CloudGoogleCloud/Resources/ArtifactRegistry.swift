@@ -15,7 +15,10 @@ extension GoogleCloud {
 
         public init(
             _ name: String,
+            repositoryId: String? = nil,
             location: String? = nil,
+            description: String? = nil,
+            cleanup: CleanupPolicy = .deleteUntagged(after: .seconds(86400)),
             options: Resource.Options? = nil,
             context: Context = .current
         ) {
@@ -32,22 +35,39 @@ extension GoogleCloud {
                 properties: [
                     "format": "DOCKER",
                     "location": location,
-                    "repositoryId": tokenize(context.stage, name, maxLength: 60),
-                    "cleanupPolicies": [
-                        [
-                            "id": "delete-untagged",
-                            "action": "DELETE",
-                            "condition": [
-                                "tagState": "UNTAGGED",
-                                "olderThan": "86400s",
-                            ],
-                        ]
-                    ],
+                    "repositoryId": repositoryId ?? tokenize(context.stage, name, maxLength: 60),
+                    "description": description,
+                    "cleanupPolicies": cleanup.encoded,
                 ],
                 options: resolved,
                 context: context,
                 maxNameLength: 60
             )
+        }
+    }
+}
+
+extension GoogleCloud.ArtifactRegistry {
+    public enum CleanupPolicy {
+        case none
+        case deleteUntagged(after: Duration)
+
+        var encoded: AnyEncodable? {
+            switch self {
+            case .none:
+                return nil
+            case .deleteUntagged(let after):
+                return [
+                    [
+                        "id": "delete-untagged",
+                        "action": "DELETE",
+                        "condition": [
+                            "tagState": "UNTAGGED",
+                            "olderThan": "\(after.components.seconds)s",
+                        ],
+                    ]
+                ]
+            }
         }
     }
 }
