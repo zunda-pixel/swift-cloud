@@ -14,6 +14,7 @@ let package = Package(
         .library(name: "CloudCore", targets: ["CloudCore"]),
         .library(name: "CloudDigitalOcean", targets: ["CloudDigitalOcean"]),
         .library(name: "CloudFastly", targets: ["CloudFastly"]),
+        .library(name: "CloudGoogleCloud", targets: ["CloudGoogleCloud"]),
         .library(name: "CloudSDK", targets: ["CloudSDK"]),
         .library(name: "CloudVercel", targets: ["CloudVercel"]),
     ],
@@ -35,6 +36,7 @@ let package = Package(
                 "CloudCore",
                 "CloudDigitalOcean",
                 "CloudFastly",
+                "CloudGoogleCloud",
                 "CloudVercel",
             ]
         ),
@@ -67,6 +69,14 @@ let package = Package(
             dependencies: ["CloudCore"]
         ),
         .target(
+            name: "CloudGoogleCloud",
+            dependencies: [
+                "CloudCore",
+                .product(name: "_CryptoExtras", package: "swift-crypto"),
+                .product(name: "AsyncHTTPClient", package: "async-http-client"),
+            ]
+        ),
+        .target(
             name: "CloudSDK",
             dependencies: []
         ),
@@ -77,6 +87,10 @@ let package = Package(
         .testTarget(
             name: "CloudCoreTests",
             dependencies: ["CloudCore"]
+        ),
+        .testTarget(
+            name: "CloudGoogleCloudTests",
+            dependencies: ["CloudGoogleCloud", "CloudCore"]
         ),
     ]
 )
