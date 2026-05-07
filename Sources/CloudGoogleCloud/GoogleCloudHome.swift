@@ -43,6 +43,7 @@ extension GoogleCloud.Home {
     public enum OwnershipError: Swift.Error, CustomStringConvertible {
         case crossProjectCollision(bucket: String, expectedProjectNumber: String, actualProjectNumber: String)
         case projectNumberLookupFailed(String)
+        case metadataIncomplete(bucket: String, missingField: String)
 
         public var description: String {
             switch self {
@@ -55,6 +56,12 @@ extension GoogleCloud.Home {
                     """
             case let .projectNumberLookupFailed(detail):
                 return "Could not resolve project number to verify GCS bucket ownership: \(detail)"
+            case let .metadataIncomplete(bucket, missingField):
+                return """
+                    GCS bucket "\(bucket)" metadata is missing the `\(missingField)` field. \
+                    This usually means insufficient IAM permissions on the bucket — refusing \
+                    to write state without ownership verification.
+                    """
             }
         }
     }
@@ -135,12 +142,8 @@ extension GoogleCloud.Home {
     ) async throws {
         // GCS bucket metadata returns `projectNumber` as a string (numeric id).
         guard let bucketProjectNumber = metadata["projectNumber"] as? String ?? (metadata["projectNumber"] as? Int).map(String.init) else {
-            // Couldn't read projectNumber — likely insufficient IAM. Surface as a generic
-            // requestFailed rather than silently trusting the bucket.
-            throw HomeError.requestFailed(
-                status: 200,
-                body: "GCS bucket \(bucket) metadata missing projectNumber"
-            )
+            // Couldn't read projectNumber — likely insufficient IAM on the bucket.
+            throw OwnershipError.metadataIncomplete(bucket: bucket, missingField: "projectNumber")
         }
         let expectedProjectNumber = try await resolveProjectNumber(token: token)
         guard bucketProjectNumber == expectedProjectNumber else {
@@ -152,14 +155,23 @@ extension GoogleCloud.Home {
         }
     }
 
+    /// Cache of `projectId → projectNumber`. Keyed so that distinct GoogleCloud.Home
+    /// instances (e.g., a process driving multiple GCP projects) don't collide.
     private actor ProjectNumberCache {
-        private(set) var value: String?
-        func setValue(_ value: String) { self.value = value }
+        private var values: [String: String] = [:]
+
+        func value(for projectId: String) -> String? {
+            values[projectId]
+        }
+
+        func setValue(_ value: String, for projectId: String) {
+            values[projectId] = value
+        }
     }
     private static let projectNumberCache = ProjectNumberCache()
 
     private func resolveProjectNumber(token: String) async throws -> String {
-        if let cached = await Self.projectNumberCache.value {
+        if let cached = await Self.projectNumberCache.value(for: projectId) {
             return cached
         }
         let url = "https://cloudresourcemanager.googleapis.com/v1/projects/\(projectId)"
@@ -181,7 +193,7 @@ extension GoogleCloud.Home {
                 "projectNumber missing in projects.get response"
             )
         }
-        await Self.projectNumberCache.setValue(projectNumber)
+        await Self.projectNumberCache.setValue(projectNumber, for: projectId)
         return projectNumber
     }
 
